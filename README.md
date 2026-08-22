@@ -1,6 +1,8 @@
 # PyBullet Robotic Arm Simulation with Vision-Language Models
 
-A Python simulation that combines PyBullet robotic arm control with zero-shot image-text matching capabilities using the CLIP vision-language model. This project was created as part of my exploration into applying vision-language models in robotics.
+[![ConfMate CI](https://github.com/steinsgo/vlm-robot-color-sorting/actions/workflows/ci.yml/badge.svg?branch=confmate-baseline)](https://github.com/steinsgo/vlm-robot-color-sorting/actions/workflows/ci.yml)
+
+A Python robotics repository containing the original PyBullet color-sorting demo and a reproducible ConfMate peg–hole matching prototype. The ConfMate results use simulation-assisted crops and synthetic corruption controls, and are reported as preliminary.
 
 <p align="center">
   <img src="https://github.com/user-attachments/assets/8edd7f96-cdcd-4495-b8e8-9ef2164e3d8a" alt="vlm (online-video-cutter" width="1000"/>
@@ -8,10 +10,14 @@ A Python simulation that combines PyBullet robotic arm control with zero-shot im
 
 ## Overview
 
-This project demonstrates:
+The repository contains:
+
 - **Physics-based robotic arm simulation** using PyBullet
-- **Vision-guided object selection** using CLIP vision-language model
-- **Intelligent pick and place operations** based on text prompts
+- **Vision-guided object selection** using CLIP
+- **Multi-view peg–hole candidate matching** with Chamfer, CLIP, mock VLM, and BLIP adapter baselines
+- **Confidence-aware abstention** and partial-observation evaluation
+
+The current implementation covers Phase 1–9, including a four-object confidence-gated Panda peg–hole mission. Phase 9 is an interactive simulation prototype; its default CLIP mode is explicitly separated from the deterministic oracle control mode and the CLIP/Chamfer benchmark results. For implementation status, environment notes, reproducibility commands, and known limitations, see [PHASE123_SUMMARY.md](PHASE123_SUMMARY.md), [PHASE9_SUMMARY.md](PHASE9_SUMMARY.md), and [history.md](history.md).
 
 The robot captures images from its camera, analyzes them using CLIP, selects objects based on text descriptions, and performs pick-and-place operations, including color sorting and interactive placement.
 
@@ -36,6 +42,29 @@ https://github.com/user-attachments/assets/93f907f5-6c96-4eb3-babd-b46292f15680
 ├── panda_vision_simulation.py             # Vision-guided robot simulation Class
 ├── color_sorting_vlm.py                   # Color sorting and interactive demo with VLM
 ├── simple_pick_place_demo.py              # Simple pick and place demo
+├── confmate/                              # Phase 2 simulation/perception/matching/control modules
+├── configs/baseline.yaml                  # Reproducible baseline configuration
+├── configs/peg_hole.yaml                  # Phase 3 scene generation configuration
+├── configs/phase4.yaml                    # Phase 4 matching evaluation configuration
+├── configs/phase5.yaml                    # Phase 5 VLM adapter configuration
+├── configs/phase6.yaml                    # Phase 6 confidence evaluation configuration
+├── configs/phase8.yaml                    # Phase 8 collision-proxy insertion configuration
+├── configs/phase9.yaml                    # Phase 9 four-object mission configuration
+├── scripts/generate_peg_hole_dataset.py   # Phase 3 dataset generator
+├── scripts/evaluate_matching.py           # Phase 4 matching evaluator
+├── scripts/evaluate_vlm.py                 # Phase 5 VLM evaluator
+├── scripts/evaluate_confidence.py          # Phase 6 confidence/risk evaluator
+├── scripts/evaluate_insertion.py           # Phase 8 physics-assisted fit evaluator
+├── scripts/run_phase9_demo.py              # Phase 9 four-object Panda insertion mission
+├── scripts/generate_report.py               # Phase 7 figures/CSV/GIF generator
+├── results/                                # Phase 7 report artifacts
+├── tests/                                  # Phase 3.5 fairness regression tests
+├── reports/env_report.json                 # Reproducibility environment snapshot
+├── PHASE9_SUMMARY.md                        # Phase 9 mission results and limitations
+├── AGENTS.md                               # Scope and repository workflow
+├── upstream.lock                            # Upstream/fork provenance lock
+├── scripts/run_baseline.py                # Phase 2 CLI entrypoint
+├── scripts/smoke_test.py                  # Fast architecture smoke test
 ├── requirements.txt                       # Python dependencies
 └── README.md                              # This documentation
 ```
@@ -54,7 +83,7 @@ https://github.com/user-attachments/assets/93f907f5-6c96-4eb3-babd-b46292f15680
 ## Requirements
 
 ### Basic Requirements (for robot simulation)
-- Python 3.7+
+- Python 3.9+
 - PyBullet
 - NumPy
 
@@ -69,7 +98,7 @@ https://github.com/user-attachments/assets/93f907f5-6c96-4eb3-babd-b46292f15680
 ## Installation
 1. Clone or download this project:
    ```bash
-   git clone https://github.com/Nabil-Miri/vlm-robot-color-sorting.git
+   git clone https://github.com/steinsgo/vlm-robot-color-sorting.git
    ```
 
 2. (Recommended) Create and activate a Python virtual environment:
@@ -100,6 +129,103 @@ When you start the demo, you will be prompted to choose a mode:
 
 
 Follow the on-screen instructions to interact with the robot and sorting zones.
+
+### Phase 2 Modular Baseline
+
+Run the architecture smoke test and the headless baseline from the repository root:
+
+```bash
+python scripts/smoke_test.py
+python scripts/run_baseline.py --config configs/baseline.yaml --headless
+```
+
+The baseline accepts `--seed`, `--num-objects`, and `--save-video` overrides. Each run writes `run_config.json`, `summary.json`, and `visualization.png` under `runs/`; `--save-video` additionally writes `episode.gif`. The visualization contains the camera frame, candidate boxes, selected target, and CLIP confidence scores.
+
+### Phase 3 Peg-Hole Dataset
+
+Generate deterministic peg-hole scenes with shape-family-disjoint splits. The current v2 configuration creates 16 train, 20 validation, and 100 independent test episodes:
+
+```bash
+python scripts/generate_peg_hole_dataset.py --config configs/peg_hole.yaml
+```
+
+Each episode contains `ground_truth.json`, top and oblique RGB views, randomized candidate IDs/order/positions, analytic fit labels, and the explicitly labeled `oracle_crop`, `render_mask_assisted`, and `rgb_only` observation inputs. The test split holds out the `asymmetric` shape family from train and validation. The analytic fit label is footprint clearance, not insertion dynamics.
+
+The matching/evaluation commands are:
+
+```bash
+python scripts/evaluate_matching.py --config configs/phase4.yaml
+python scripts/evaluate_vlm.py --config configs/phase5.yaml --adapter mock
+python scripts/evaluate_confidence.py --config configs/phase6.yaml
+```
+
+BLIP VQA is an integration adapter. Its YES/NO score is a forced-label proxy (`YES=0.75`, `NO=0.25`), not a calibrated token probability. Ties abstain as `uncertain`.
+
+### Phase 6 Confidence and Abstention
+
+Run the validation-calibrated confidence and partial-observation evaluation:
+
+```bash
+python scripts/evaluate_confidence.py --config configs/phase6.yaml
+```
+
+The evaluator reports top-1/top-3 accuracy, ECE, risk-coverage, abstention, and fixed-coverage comparisons for margin, multi-view consistency, and perturbation stability. Thresholds are selected on `val` and applied once to `test`. The current dataset has two native views; the three-view condition uses a clearly labeled deterministic mirrored-view augmentation.
+
+### Phase 7 Report and Demo
+
+Generate the report figures, `summary.csv`, and a 36-second reproducible GIF:
+
+```bash
+python scripts/generate_report.py --phase6-json evaluations/phase6/aggregate.json --phase6-results evaluations/phase6/results.jsonl --dataset datasets/peg_hole_v2 --phase4-dir evaluations/phase4 --output-dir results --duration-seconds 36 --fps 5
+```
+
+The generated report distinguishes reproduced/preliminary Chamfer results from the proposed confidence-aware extension and records known synthetic-data limitations in [results/README.md](results/README.md).
+
+### Phase 8 Collision-Proxy Insertion Validation
+
+Run the physics-assisted fit check on the 100-episode test split:
+
+```bash
+python scripts/generate_peg_hole_dataset.py --config configs/peg_hole.yaml --output-dir datasets/peg_hole_v2_phase8
+python scripts/evaluate_insertion.py --config configs/phase8.yaml
+```
+
+Phase 8 drops a collision-enabled peg into a perimeter-wall/floor proxy for each candidate and records wall contacts, settling height, lateral displacement, target insertion, distractor rejection, and agreement with the analytic fit label. The proxy is intentionally not presented as a full contact-rich robot insertion controller.
+
+### Phase 9 Four-Object Confidence-Gated Panda Insertion Mission
+
+Run the CLIP-driven GUI integration demo from the repository root:
+
+```bash
+python scripts/run_phase9_demo.py --matcher clip --keep-open
+```
+
+The mission creates four independent peg-hole pairs beside the Panda: cylinder, sphere, square, and cuboid. Seeded pseudo-random peg slots, yaws, candidate IDs, and execution order are shuffled, while hole positions remain fixed. Cylinder and sphere holes use low circular-ring collision proxies; square and cuboid holes use low box-wall proxies. A grasp is accepted only when both Panda finger links have side contacts with opposing normals, a nonzero reasonable finger gap, a peg-centered finger midpoint, a fixed grasp constraint, and an actual lift. After validation, the controller holds the measured finger joint openings instead of continuing toward a fully closed target, so the fingers do not visually pass through the constrained peg during transport. Finger/peg collision is intentionally disabled during the fixed-constraint carry to avoid contact-solver forces fighting the hand/peg constraint; real finger contacts are still required at grasp confirmation and collision is restored for release. The controller uses shape-specific pre-grasp heights, high safe waypoints on multi-object return paths, and an intermediate release descent so open fingers do not knock pending pegs or trigger an IK branch jump. The held peg is yaw-aligned in the air when needed, then released as a dynamic body above the rim; there is no pose teleport into the hole. A mission passes only when every released peg is inside its opening, supported by that hole's floor, stable, and free of final wall contact.
+
+For a deterministic controller and collision-proxy check without downloading a model, use:
+
+```bash
+python scripts/run_phase9_demo.py --headless --matcher oracle --no-sleep --no-video
+```
+
+The configured per-side geometric clearance is `4 mm`; the cuboid hole has an explicit additional `3 mm` pre-scale tolerance for the narrow-side IK residual. Effective proxy clearances and shape-specific pre-grasp heights are recorded alongside it in `summary.json`. If the CLIP model is not cached, configure the same Hugging Face proxy used by the rest of the project before launching it.
+
+The explicit oracle control mode is:
+
+```bash
+python scripts/run_phase9_demo.py --matcher oracle --keep-open
+```
+
+The `oracle` matcher is based on the analytic corresponding-pair label; it demonstrates the four-object robot/action path and must not be reported as VLM accuracy. Other target holes are still candidates for each active peg, so the selected hole is removed only after a successful one-to-one insertion.
+
+To run the actual image matching baselines through the same GUI action gate:
+
+```bash
+python scripts/run_phase9_demo.py --matcher chamfer --keep-open
+python scripts/run_phase9_demo.py --matcher clip --keep-open
+```
+
+The run writes `summary.json` and, by default, `phase9_mission.gif` under `runs/phase9/`. A Chamfer or CLIP prediction can abstain or select an incompatible candidate; the mission records that step as failed/abstained and continues evaluating the remaining objects. Only four successful physics releases produce `MISSION_PASS=true`; the CLI also prints `COMPLETED` and per-step statuses. The hole geometry remains a low-profile socket collision proxy, and confidence is not calibrated token probability. See [PHASE9_SUMMARY.md](PHASE9_SUMMARY.md) for the task specification and current oracle validation.
 
 ---
 
